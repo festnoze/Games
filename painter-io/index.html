@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Painter.io</title>
+    <link rel="icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
+  </head>
+  <body>
+    <!-- Painter.io web page (docs/CONTRACT.md section 46). Everything ships with the build: no external request. -->
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="pio-loading">
+      <div id="pio-title">Painter<span>.io</span></div>
+      <div id="pio-bar"><div id="pio-bar-full"></div></div>
+      <div id="pio-progress">Chargement&hellip; 0&nbsp;%</div>
+    </div>
+    <div id="pio-error" hidden>
+      <div id="pio-error-title">Painter<span>.io</span></div>
+      <p id="pio-error-text"></p>
+      <p id="pio-error-detail"></p>
+    </div>
+    <button id="pio-fullscreen" type="button" title="Plein écran" aria-label="Plein écran" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <script>
+      (function () {
+        var canvas = document.getElementById("unity-canvas");
+        var loading = document.getElementById("pio-loading");
+        var bar = document.getElementById("pio-bar-full");
+        var progressText = document.getElementById("pio-progress");
+        var fullscreen = document.getElementById("pio-fullscreen");
+
+        function showError(text, detail) {
+          loading.hidden = true;
+          fullscreen.hidden = true;
+          document.getElementById("pio-error-text").textContent = text;
+          document.getElementById("pio-error-detail").textContent = detail || "";
+          document.getElementById("pio-error").hidden = false;
+        }
+
+        // Unity's messages: an error is shown in French, the rest (warnings such as the mobile notice) only goes to the console.
+        function showBanner(message, type) {
+          if (type === "error") showError("Le jeu a rencontré une erreur. Recharge la page pour réessayer.", message);
+          else console.warn(message);
+        }
+
+        // A browser that refuses fullscreen, the pointer lock or a permission is not a game error: no alert for it, only a
+        // console warning. Every other error keeps Unity's own handling (return false).
+        var benignRefusal = /not granted|permission|fullscreen|pointer ?lock|WrongDocumentError|NotAllowedError|exited the lock/i;
+        function errorHandler(err, url, line) {
+          var text = "";
+          try { text = String((err && (err.message || err.reason)) || err); } catch (e) { text = ""; }
+          if (benignRefusal.test(text)) {
+            console.warn("Painter.io : refus du navigateur ignoré (" + text + ")");
+            return true;
+          }
+          return false;
+        }
+
+        // Fullscreen through the browser API, inside the click itself (a request made later, as SetFullscreen does, is
+        // refused by Chrome): the whole page goes fullscreen, the canvas fills it and the button stays on top. Every
+        // promise is caught, so a refusal never reaches Unity's error alert.
+        function isFullscreen() {
+          return !!(document.fullscreenElement || document.webkitFullscreenElement);
+        }
+        function toggleFullscreen() {
+          var root = document.documentElement;
+          try {
+            var pending = null;
+            if (isFullscreen()) {
+              var exit = document.exitFullscreen || document.webkitExitFullscreen;
+              if (exit) pending = exit.call(document);
+            } else {
+              var request = root.requestFullscreen || root.webkitRequestFullscreen;
+              if (request) pending = request.call(root);
+            }
+            if (pending && typeof pending.catch === "function") {
+              pending.catch(function (e) { console.warn("Painter.io : plein écran refusé (" + e + ")"); });
+            }
+          } catch (e) {
+            console.warn("Painter.io : plein écran refusé (" + e + ")");
+          }
+          focusCanvas();
+        }
+        function updateFullscreenButton() {
+          var label = isFullscreen() ? "Quitter le plein écran" : "Plein écran";
+          fullscreen.title = label;
+          fullscreen.setAttribute("aria-label", label);
+        }
+        // An iPhone's Safari has no fullscreen for a page: no button there (contract 46.10).
+        function fullscreenAvailable() {
+          return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+        }
+
+        // The game keeps the keyboard focus: the canvas takes it on load, on every click and after the fullscreen switch
+        // (Run In Background is off, so a game without the focus stays frozen).
+        function focusCanvas() {
+          try { canvas.focus({ preventScroll: true }); } catch (e) { canvas.focus(); }
+        }
+        canvas.addEventListener("pointerdown", focusCanvas);
+        canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        document.addEventListener("fullscreenchange", function () { updateFullscreenButton(); focusCanvas(); });
+        document.addEventListener("webkitfullscreenchange", function () { updateFullscreenButton(); focusCanvas(); });
+        // The arrows, space and the page keys steer, pause and zoom: they never scroll the page.
+        var gameKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "PageUp", "PageDown", "Home", "End"];
+        window.addEventListener("keydown", function (e) {
+          if (gameKeys.indexOf(e.code) >= 0) e.preventDefault();
+        });
+        canvas.addEventListener("wheel", function (e) { e.preventDefault(); }, { passive: false });
+        // Phones (contract 46.10): a swipe or a pinch on the game never scrolls nor zooms the page, and the browser makes
+        // no mouse events out of the touches (the game reads the touches themselves, as on Android).
+        ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (type) {
+          canvas.addEventListener(type, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false });
+        });
+        ["gesturestart", "gesturechange", "gestureend", "dblclick"].forEach(function (type) {
+          document.addEventListener(type, function (e) { e.preventDefault(); }, { passive: false });
+        });
+        // A rotation: the canvas follows the window (Unity resizes its drawing buffer on "resize"), once more after the
+        // browser's own toolbars settled.
+        window.addEventListener("orientationchange", function () {
+          setTimeout(function () { window.dispatchEvent(new Event("resize")); }, 300);
+        });
+
+        var probe = document.createElement("canvas");
+        var gl = null;
+        try { gl = probe.getContext("webgl2"); } catch (e) { gl = null; }
+        if (!gl) {
+          showError("Painter.io a besoin de WebGL 2, que ce navigateur ne propose pas. Essaie une version récente de Chrome, Edge ou Firefox, avec l’accélération matérielle activée.");
+          return;
+        }
+
+        // Textures (contract 46.10, Unity's texture compression on the Web): the build ships one data file per texture
+        // format; ASTC when the GPU has it (phones), DXT otherwise (computers). "?textures=dxt" or "astc" forces one (tests).
+        var dxtData = "Web.data.unityweb";
+        var astcData = dxtData.replace(".data", ".astc.data");
+        var forced = (/[?&]textures=(astc|dxt)\b/i.exec(location.search) || [])[1];
+        var astc = !!gl.getExtension("WEBGL_compressed_texture_astc");
+        var textures = forced ? forced.toLowerCase() : (astc ? "astc" : "dxt");
+        var dataFile = textures === "astc" ? astcData : dxtData;
+        console.log("[PainterIO] page: " + textures.toUpperCase() + " textures, data file " + dataFile + " (WEBGL_compressed_texture_astc "
+                    + (astc ? "present" : "absent") + (forced ? ", forced by the address" : "") + ")");
+        try { var lose = gl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); } catch (e) { }
+
+        var buildUrl = "Build";
+        var config = {
+          arguments: [],
+          dataUrl: buildUrl + "/" + dataFile,
+          frameworkUrl: buildUrl + "/Web.framework.js.unityweb",
+          codeUrl: buildUrl + "/Web.wasm.unityweb",
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "PainterIO",
+          productName: "Painter.io",
+          productVersion: "26.12.14.20.55",
+          showBanner: showBanner,
+          errorHandler: errorHandler,
+          // Sharp on high density screens, but never more than twice the CSS pixels (cost of the liquid rendering).
+          devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+          // The saves (PlayerPrefs, under persistentDataPath) reach IndexedDB by themselves (Unity 6 replaces the manual sync).
+          autoSyncPersistentDataPath: true,
+        };
+
+        var script = document.createElement("script");
+        script.src = buildUrl + "/Web.loader.js";
+        script.onerror = function () {
+          showError("Le jeu n’a pas pu se charger. Vérifie ta connexion, puis recharge la page.", script.src);
+        };
+        script.onload = function () {
+          createUnityInstance(canvas, config, function (progress) {
+            var percent = Math.round(100 * progress);
+            bar.style.width = percent + "%";
+            progressText.innerHTML = "Chargement&hellip; " + percent + "&nbsp;%";
+          }).then(function (unityInstance) {
+            loading.hidden = true;
+            fullscreen.hidden = !fullscreenAvailable();
+            fullscreen.onclick = toggleFullscreen;
+            updateFullscreenButton();
+            focusCanvas();
+          }).catch(function (message) {
+            showError("Le jeu n’a pas pu se charger. Recharge la page pour réessayer.", String(message));
+          });
+        };
+        document.body.appendChild(script);
+        focusCanvas();
+      })();
+    </script>
+  </body>
+</html>

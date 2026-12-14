@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Out of Sight</title>
+    <link rel="icon" type="image/png" href="TemplateData/favicon.png">
+    <style>
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #110b09; overscroll-behavior: none; touch-action: none; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #fff0d1; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+      #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; background: #110b09; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+      #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #110b09; z-index: 2; transition: opacity 0.4s; }
+      #loading img { width: 128px; height: 128px; border-radius: 24px; margin-bottom: 18px; }
+      #loading h1 { margin: 0; font-size: 56px; font-weight: normal; letter-spacing: 1px; }
+      #loading .rule { width: 64px; height: 5px; background: #d1332a; margin: 14px 0 10px; }
+      #loading .tagline { margin: 0 0 34px; font-size: 22px; color: #f5cc94; font-style: italic; }
+      #bar { width: min(420px, 80vw); height: 10px; border-radius: 5px; background: #2e211a; overflow: hidden; }
+      #bar-fill { width: 0%; height: 100%; background: #d1332a; transition: width 0.2s; }
+      #status { margin-top: 14px; font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; color: #e8d6b8; min-height: 20px; }
+      #error { display: none; max-width: min(640px, 86vw); margin-top: 24px; padding: 16px 20px; border-left: 4px solid #d1332a; background: #24170f; font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; line-height: 1.5; color: #fff0d1; }
+      #fullscreen { position: fixed; right: 14px; bottom: 14px; z-index: 3; width: 38px; height: 38px; padding: 0; border: none; border-radius: 8px; background: rgba(17, 11, 9, 0.55); color: #fff0d1; cursor: pointer; display: none; }
+      #fullscreen:hover { background: rgba(209, 51, 42, 0.85); }
+      #fullscreen svg { width: 22px; height: 22px; display: block; margin: auto; }
+      /* Phones and tablets held upright: the game is laid out for landscape (the Android app is landscape only). */
+      #rotate { position: fixed; inset: 0; z-index: 4; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: #110b09; color: #fff0d1; text-align: center; font-family: "Segoe UI", Arial, sans-serif; }
+      #rotate svg { width: 96px; height: 96px; margin-bottom: 22px; color: #d1332a; }
+      #rotate p { margin: 0 0 8px; font-size: 20px; line-height: 1.4; }
+      #rotate p.en { font-size: 15px; color: #e8d6b8; }
+      @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+    </style>
+  </head>
+  <body>
+    <canvas id="game-canvas" tabindex="-1"></canvas>
+    <div id="loading">
+      <img src="TemplateData/icon.png" alt="">
+      <h1>Out of Sight</h1>
+      <div class="rule"></div>
+      <p class="tagline">Pas vu, pas pris !</p>
+      <div id="bar"><div id="bar-fill"></div></div>
+      <div id="status">Chargement... 0 %</div>
+      <div id="error"></div>
+    </div>
+    <button id="fullscreen" type="button" title="Plein écran" aria-label="Plein écran">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+      </svg>
+    </button>
+    <div id="rotate" aria-live="polite">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="7" y="2.5" width="10" height="17" rx="2"/><path d="M11 16.5h2"/><path d="M3.5 14a8.5 8.5 0 0 0 6 6.8M20.5 10a8.5 8.5 0 0 0-6-6.8"/><path d="M8.8 22.2l.7-1.4-1.5-.4M15.2 1.8l-.7 1.4 1.5.4"/>
+      </svg>
+      <p>Tourne ton téléphone en mode paysage pour jouer.</p>
+      <p class="en">Turn your phone sideways to play.</p>
+    </div>
+    <script>
+      (function () {
+        var canvas = document.getElementById("game-canvas");
+        var loading = document.getElementById("loading");
+        var fill = document.getElementById("bar-fill");
+        var status = document.getElementById("status");
+        var error = document.getElementById("error");
+        var fullscreen = document.getElementById("fullscreen");
+        var instance = null;
+
+        function showError(text) {
+          status.textContent = "";
+          document.getElementById("bar").style.display = "none";
+          error.textContent = text;
+          error.style.display = "block";
+          loading.style.display = "flex";
+          loading.style.opacity = "1";
+        }
+
+        function focusGame() {
+          try { canvas.focus({ preventScroll: true }); } catch (e) { canvas.focus(); }
+        }
+
+        // No context menu on the game (the right button turns the camera), and the page never scrolls.
+        canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        canvas.addEventListener("pointerdown", focusGame);
+        var blocked = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Spacebar", "PageUp", "PageDown", "Home", "End"];
+        window.addEventListener("keydown", function (e) {
+          if (blocked.indexOf(e.key) >= 0 && (e.target === canvas || e.target === document.body)) { e.preventDefault(); }
+        }, { passive: false });
+
+        // The browser's own Fullscreen API, inside the click (Unity's SetFullscreen defers the request out of the user
+        // gesture, Chrome refuses it, and the loader turned that refusal into an alert). A second click leaves it.
+        fullscreen.addEventListener("click", function () {
+          var request = null;
+          try {
+            if (document.fullscreenElement || document.webkitFullscreenElement) {
+              var leave = document.exitFullscreen || document.webkitExitFullscreen;
+              if (leave) { request = leave.call(document); }
+            } else {
+              var root = document.documentElement;
+              var enter = root.requestFullscreen || root.webkitRequestFullscreen;
+              if (enter) { request = enter.call(root, { navigationUI: "hide" }); }
+            }
+          } catch (e) {
+            console.warn("Full screen refused: " + e);
+          }
+          if (request && typeof request.catch === "function") {
+            request.catch(function (e) { console.warn("Full screen refused: " + e); });
+          }
+          focusGame();
+        });
+
+        // Refusals the browser is entitled to (full screen, pointer lock outside a user gesture or a foreground window,
+        // Escape right before a request) are warnings, never Unity's error alert; every other error keeps Unity's handling.
+        var benign = /not granted|permission|fullscreen|pointer ?lock|WrongDocumentError|NotAllowedError|exited the lock/i;
+        function errorHandler(message) {
+          var text = String((message && message.message) || message || "");
+          if (benign.test(text)) {
+            console.warn("Browser refusal ignored: " + text);
+            return true;
+          }
+          return false;
+        }
+        // Unity's own pointer lock and full screen requests return promises it does not catch: a refusal is handled
+        // here, so the console shows a warning rather than an uncaught error.
+        window.addEventListener("unhandledrejection", function (e) {
+          var reason = e.reason || {};
+          var text = (reason.name ? reason.name + ": " : "") + String(reason.message || e.reason || "");
+          if (benign.test(text)) {
+            e.preventDefault();
+            console.warn("Browser refusal ignored: " + text);
+          }
+        });
+
+        // Phones: pinches and swipes on the game never zoom nor scroll the page (iOS Safari ignores user-scalable=no).
+        ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+          document.addEventListener(type, function (e) { e.preventDefault(); }, { passive: false });
+        });
+        document.addEventListener("touchmove", function (e) {
+          if (e.target === canvas) { e.preventDefault(); }
+        }, { passive: false });
+
+        var probe = document.createElement("canvas");
+        var probeGl = probe.getContext("webgl2");
+        if (!probeGl) {
+          showError("Ce navigateur ne prend pas en charge WebGL 2, nécessaire au jeu. Essayez une version récente de Chrome, "
+            + "Edge ou Firefox, et vérifiez que l'accélération matérielle est activée.");
+          return;
+        }
+        // The texture format: the ASTC data file where the browser decodes ASTC (phones, Apple silicon), the DXT one
+        // elsewhere (Unity 6.3's documented two-format web build). "?textures=dxt" or "?textures=astc" forces one.
+        var dataFile = "Web.data.unityweb";
+        var wanted = (new URLSearchParams(window.location.search).get("textures") || "").toLowerCase();
+        var astc = wanted === "astc" || (wanted !== "dxt" && !!probeGl.getExtension("WEBGL_compressed_texture_astc"));
+        if (astc) {
+          dataFile = dataFile.replace(".data", ".astc.data");
+        }
+        console.log("Out of Sight: " + (astc ? "ASTC" : "DXT") + " textures, Build/" + dataFile);
+        var lose = probeGl.getExtension("WEBGL_lose_context");
+        if (lose) { lose.loseContext(); }
+
+        var script = document.createElement("script");
+        script.src = "Build/Web.loader.js";
+        script.onerror = function () {
+          showError("Le jeu n'a pas pu être chargé (fichier introuvable). Rechargez la page.");
+        };
+        script.onload = function () {
+          createUnityInstance(canvas, {
+            arguments: [],
+            dataUrl: "Build/" + dataFile,
+            frameworkUrl: "Build/Web.framework.js.unityweb",
+            codeUrl: "Build/Web.wasm.unityweb",
+            streamingAssetsUrl: "StreamingAssets",
+            companyName: "OutOfSight",
+            productName: "Out of Sight",
+            productVersion: "0.1.0",
+            // The save (Application.persistentDataPath) reaches IndexedDB by itself after every write.
+            autoSyncPersistentDataPath: true,
+            devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+            errorHandler: errorHandler,
+            showBanner: function (message, type) {
+              if (type === "error") { showError("Erreur : " + message); }
+              else { console.warn(message); }
+            }
+          }, function (progress) {
+            var percent = Math.round(progress * 100);
+            fill.style.width = percent + "%";
+            status.textContent = percent < 100 ? "Chargement... " + percent + " %" : "Démarrage...";
+          }).then(function (unityInstance) {
+            instance = unityInstance;
+            // For the console: unityInstance.SendMessage(...) while testing.
+            window.unityInstance = unityInstance;
+            loading.style.opacity = "0";
+            setTimeout(function () { loading.style.display = "none"; }, 450);
+            // No full screen button where the page cannot go full screen (iPhone Safari).
+            fullscreen.style.display = (document.fullscreenEnabled || document.webkitFullscreenEnabled) ? "block" : "none";
+            focusGame();
+          }).catch(function (message) {
+            showError("Le jeu n'a pas pu démarrer : " + message);
+          });
+        };
+        document.body.appendChild(script);
+      })();
+    </script>
+  </body>
+</html>

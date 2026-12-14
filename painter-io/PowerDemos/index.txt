@@ -1,0 +1,20 @@
+# Power demo videos of the web build (Builder.BuildWeb), one id per line.
+ArcReach
+BombBonus
+BoostBonus
+BorderRide
+BotDifficulty
+BridgeBand
+Coalescence
+Conduction
+ConquestGoal
+Inertia
+KillInheritance
+Lasso
+Propagation
+RoundDuration
+ScorchedEarth
+SelfCross
+SeveredTerritory
+ShieldBonus
+SparkSpeed
